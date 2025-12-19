@@ -9,8 +9,17 @@ from bot.database.models import Branch, SchoolClass, SuperAdmin
 from bot.states import NewBranchState, AddSuperAdminState, ChangeBranchAdminState
 from bot.config import config
 from bot.keyboards.builders import build_main_menu, build_branch_list_kb, build_cancel_kb
+# Yangi filtrni import qilamiz
+from bot.filters import IsSuperAdmin
 
 router = Router()
+
+# --- MUHIM O'ZGARISH SHU YERDA ---
+# Bu routerdagi barcha handlerlar faqat IsSuperAdmin True bo'lsagina ishlaydi.
+# Agar False bo'lsa, Aiogram bu routerni o'tkazib yuboradi va branch_admin ga o'tadi.
+router.message.filter(IsSuperAdmin())
+router.callback_query.filter(IsSuperAdmin())
+# ---------------------------------
 
 # =========================================================
 # 0. BEKOR QILISH
@@ -27,19 +36,9 @@ async def cancel_action(message: Message, state: FSMContext):
 @router.message(Command("start"))
 @router.message(Command("admin"))
 async def admin_dashboard(message: Message):
-    user_id = message.from_user.id
-    is_super = False
+    # Bu yerda endi "if not is_super: return" shart emas, 
+    # chunki Filter buni allaqachon tekshirib bo'ldi.
     
-    if user_id in config.ADMIN_IDS:
-        is_super = True
-    else:
-        async with async_session() as session:
-            if await session.get(SuperAdmin, user_id):
-                is_super = True
-    
-    if not is_super:
-        return 
-
     buttons = [
         "🏢 Filial qo'shish",
         "📊 Statistika",
@@ -54,11 +53,12 @@ async def admin_dashboard(message: Message):
     )
     await message.answer(text, reply_markup=kb, parse_mode="HTML")
 
+# ... (QOLGAN KODLAR O'ZGARISHSIZ QOLADI) ...
+# ... (start_add_branch, stats, add_super_admin va h.k. funksiyalarni shu yerda qoldiring) ...
 
 # =========================================================
-# 2. YANGI FILIAL QO'SHISH (TUZATILDI: endswith ishlatildi)
+# 2. YANGI FILIAL QO'SHISH
 # =========================================================
-# Emojiga bog'lanib qolmaslik uchun faqat matn qismini tekshiramiz
 @router.message(F.text.endswith("Filial qo'shish"))
 async def start_add_branch(message: Message, state: FSMContext):
     await message.answer(
@@ -133,7 +133,7 @@ async def set_branch_admin(message: Message, state: FSMContext):
 
 
 # =========================================================
-# 3. STATISTIKA (TUZATILDI: endswith ishlatildi)
+# 3. STATISTIKA
 # =========================================================
 @router.message(F.text.endswith("Statistika"))
 async def select_branch_stats(message: Message):
@@ -188,7 +188,7 @@ async def show_full_stats(callback: CallbackQuery):
 
 
 # =========================================================
-# 4. SUPER ADMIN QO'SHISH (TUZATILDI)
+# 4. SUPER ADMIN QO'SHISH
 # =========================================================
 @router.message(F.text.endswith("Super Admin qo'shish"))
 async def start_add_super_admin(message: Message, state: FSMContext):
@@ -222,7 +222,7 @@ async def save_super_admin(message: Message, state: FSMContext):
 
 
 # =========================================================
-# 5. FILIAL ADMININI O'ZGARTIRISH (TUZATILDI)
+# 5. FILIAL ADMININI O'ZGARTIRISH
 # =========================================================
 @router.message(F.text.contains("Filial Adminini o'zgartirish"))
 async def start_change_branch_admin(message: Message):
