@@ -12,13 +12,10 @@ from bot.keyboards.builders import build_main_menu, build_branch_list_kb, build_
 
 router = Router()
 
-# DIQQAT: Filterni olib tashlaymiz, chunki endi Middleware o'zi tekshiradi
-# router.message.filter(...) <-- BU KERAK EMAS ENDI
-
 # =========================================================
 # 0. BEKOR QILISH
 # =========================================================
-@router.message(F.text == "🚫 Bekor qilish")
+@router.message(F.text.contains("Bekor qilish"))
 async def cancel_action(message: Message, state: FSMContext):
     await state.clear()
     await message.answer("❌ Jarayon bekor qilindi.", reply_markup=ReplyKeyboardRemove())
@@ -30,7 +27,6 @@ async def cancel_action(message: Message, state: FSMContext):
 @router.message(Command("start"))
 @router.message(Command("admin"))
 async def admin_dashboard(message: Message):
-    # Faqat Super Admin ekanligini qayta tekshirish (Middleware o'tkazgan bo'lsa ham)
     user_id = message.from_user.id
     is_super = False
     
@@ -42,13 +38,13 @@ async def admin_dashboard(message: Message):
                 is_super = True
     
     if not is_super:
-        return # Branch adminlar bu menyuni ko'rmaydi
+        return 
 
     buttons = [
         "🏢 Filial qo'shish",
         "📊 Statistika",
-        "👤 Super Admin qo'shish",      # YANGI
-        "♻️ Filial Adminini o'zgartirish" # YANGI
+        "👤 Super Admin qo'shish",
+        "♻️ Filial Adminini o'zgartirish"
     ]
     kb = build_main_menu(buttons, adjust=2)
     
@@ -58,13 +54,143 @@ async def admin_dashboard(message: Message):
     )
     await message.answer(text, reply_markup=kb, parse_mode="HTML")
 
-# ... (Filial qo'shish va Statistika kodlari o'zgarishsiz qoladi) ...
-# ... (Eski kodlaringizni shu yerda qoldiring: start_add_branch, select_branch_stats va h.k) ...
 
 # =========================================================
-# 4. YANGI SUPER ADMIN QO'SHISH
+# 2. YANGI FILIAL QO'SHISH (TUZATILDI: endswith ishlatildi)
 # =========================================================
-@router.message(F.text == "👤 Super Admin qo'shish")
+# Emojiga bog'lanib qolmaslik uchun faqat matn qismini tekshiramiz
+@router.message(F.text.endswith("Filial qo'shish"))
+async def start_add_branch(message: Message, state: FSMContext):
+    await message.answer(
+        "✍️ <b>Yangi filial nomini kiriting:</b>\n(Masalan: Chilonzor filiali)",
+        reply_markup=build_cancel_kb(),
+        parse_mode="HTML"
+    )
+    await state.set_state(NewBranchState.name)
+
+@router.message(NewBranchState.name)
+async def set_branch_name(message: Message, state: FSMContext):
+    await state.update_data(name=message.text)
+    await message.answer(
+        "👥 <b>Filial binosining umumiy sig'imini kiriting:</b>\n(Faqat raqam, masalan: 500)", 
+        reply_markup=build_cancel_kb(),
+        parse_mode="HTML"
+    )
+    await state.set_state(NewBranchState.capacity)
+
+@router.message(NewBranchState.capacity)
+async def set_branch_capacity(message: Message, state: FSMContext):
+    if not message.text.isdigit():
+        await message.answer("❌ Iltimos, faqat raqam kiriting!", reply_markup=build_cancel_kb())
+        return
+    
+    await state.update_data(capacity=int(message.text))
+    await message.answer(
+        "👤 <b>Filialga mas'ul xodimning Telegram ID raqamini yuboring:</b>\n"
+        "Xodim @userinfobot orqali o'z ID sini bilib olishi mumkin.",
+        reply_markup=build_cancel_kb(),
+        parse_mode="HTML"
+    )
+    await state.set_state(NewBranchState.admin_id)
+
+@router.message(NewBranchState.admin_id)
+async def set_branch_admin(message: Message, state: FSMContext):
+    if not message.text.isdigit():
+        await message.answer("❌ ID raqam faqat sonlardan iborat bo'lishi kerak.", reply_markup=build_cancel_kb())
+        return
+
+    admin_id = int(message.text)
+    data = await state.get_data()
+
+    async with async_session() as session:
+        existing = await session.execute(select(Branch).where(Branch.admin_id == admin_id))
+        if existing.scalar():
+            await message.answer("⚠️ Bu xodimga allaqachon boshqa filial biriktirilgan!", reply_markup=build_cancel_kb())
+            return
+        
+        existing_name = await session.execute(select(Branch).where(Branch.name == data['name']))
+        if existing_name.scalar():
+            await message.answer("⚠️ Bunday nomli filial allaqachon mavjud!", reply_markup=build_cancel_kb())
+            return
+
+        new_branch = Branch(
+            name=data['name'],
+            total_capacity=data['capacity'],
+            admin_id=admin_id
+        )
+        session.add(new_branch)
+        await session.commit()
+
+    await message.answer(
+        f"✅ <b>Muvaffaqiyatli qo'shildi!</b>\n\n"
+        f"🏢 Filial: {data['name']}\n"
+        f"👥 Sig'im: {data['capacity']}\n"
+        f"👤 Admin ID: {admin_id}",
+        parse_mode="HTML"
+    )
+    await state.clear()
+    await admin_dashboard(message)
+
+
+# =========================================================
+# 3. STATISTIKA (TUZATILDI: endswith ishlatildi)
+# =========================================================
+@router.message(F.text.endswith("Statistika"))
+async def select_branch_stats(message: Message):
+    async with async_session() as session:
+        result = await session.execute(select(Branch).order_by(Branch.id))
+        branches = result.scalars().all()
+
+    if not branches:
+        await message.answer("📭 Hozircha filiallar yo'q.")
+        return
+
+    kb = build_branch_list_kb(branches)
+    await message.answer("📊 <b>Qaysi filial statistikasini ko'rmoqchisiz?</b>", reply_markup=kb, parse_mode="HTML")
+
+
+@router.callback_query(F.data.startswith("stat_branch_"))
+async def show_full_stats(callback: CallbackQuery):
+    branch_id = int(callback.data.split("_")[2])
+    
+    async with async_session() as session:
+        branch = await session.get(Branch, branch_id)
+        result = await session.execute(
+            select(SchoolClass)
+            .where(SchoolClass.branch_id == branch_id)
+            .order_by(SchoolClass.grade, SchoolClass.name)
+        )
+        classes = result.scalars().all()
+
+    total_students = sum(c.current_students for c in classes)
+    branch_free_slots = branch.total_capacity - total_students
+    percent = (total_students / branch.total_capacity) * 100 if branch.total_capacity > 0 else 0
+
+    report = (
+        f"🏢 <b>{branch.name}</b> statistikasi\n\n"
+        f"👥 <b>Umumiy sig'im:</b> {branch.total_capacity}\n"
+        f"🎓 <b>Jami o'quvchilar:</b> {total_students}\n"
+        f"✅ <b>Bo'sh joylar:</b> {branch_free_slots} ({100 - percent:.1f}%)\n"
+        f"➖➖➖➖➖➖➖➖➖➖\n"
+        f"📂 <b>SINFLAR KESIMIDA:</b>\n\n"
+    )
+
+    if not classes:
+        report += "<i>Hozircha sinflar ochilmagan.</i>"
+    else:
+        for cls in classes:
+            report += (
+                f"🔹 <b>{cls.grade}-{cls.name} sinf:</b> {cls.current_students}/{cls.capacity}\n"
+                f"   └ 👤 {cls.coordinator_name} | 📞 {cls.coordinator_phone}\n\n"
+            )
+
+    await callback.message.edit_text(report, parse_mode="HTML")
+
+
+# =========================================================
+# 4. SUPER ADMIN QO'SHISH (TUZATILDI)
+# =========================================================
+@router.message(F.text.endswith("Super Admin qo'shish"))
 async def start_add_super_admin(message: Message, state: FSMContext):
     await message.answer(
         "👤 <b>Yangi Super Adminning Telegram ID raqamini yuboring:</b>",
@@ -82,7 +208,6 @@ async def save_super_admin(message: Message, state: FSMContext):
     new_admin_id = int(message.text)
     
     async with async_session() as session:
-        # Oldin borligini tekshirish
         if await session.get(SuperAdmin, new_admin_id) or new_admin_id in config.ADMIN_IDS:
             await message.answer("⚠️ Bu foydalanuvchi allaqachon Super Admin!", reply_markup=build_cancel_kb())
             return
@@ -95,10 +220,11 @@ async def save_super_admin(message: Message, state: FSMContext):
     await state.clear()
     await admin_dashboard(message)
 
+
 # =========================================================
-# 5. FILIAL ADMININI O'ZGARTIRISH
+# 5. FILIAL ADMININI O'ZGARTIRISH (TUZATILDI)
 # =========================================================
-@router.message(F.text == "♻️ Filial Adminini o'zgartirish")
+@router.message(F.text.contains("Filial Adminini o'zgartirish"))
 async def start_change_branch_admin(message: Message):
     async with async_session() as session:
         result = await session.execute(select(Branch).order_by(Branch.id))
@@ -108,9 +234,6 @@ async def start_change_branch_admin(message: Message):
         await message.answer("Filiallar yo'q.")
         return
     
-    # Filial tanlash uchun o'sha eski builderni ishlatamiz, lekin callback prefix boshqacha
-    # Buning uchun builders.py da prefixni o'zgartirish imkoni bo'lishi kerak yoki
-    # oddiygina qo'lda yasaymiz:
     from aiogram.utils.keyboard import InlineKeyboardBuilder
     builder = InlineKeyboardBuilder()
     for branch in branches:
@@ -142,13 +265,11 @@ async def save_new_branch_admin(message: Message, state: FSMContext):
     branch_id = data['branch_id']
     
     async with async_session() as session:
-        # 1. Bu odam boshqa filialga admin emasmi?
         existing = await session.execute(select(Branch).where(Branch.admin_id == new_id))
         if existing.scalar():
             await message.answer("⚠️ Bu odam allaqachon boshqa filialga admin!", reply_markup=build_cancel_kb())
             return
             
-        # 2. Yangilash
         branch = await session.get(Branch, branch_id)
         old_admin = branch.admin_id
         branch.admin_id = new_id
