@@ -8,7 +8,8 @@ from bot.database.core import async_session
 from bot.database.models import Branch, SchoolClass
 from bot.states import NewClassState
 from bot.config import config
-from bot.keyboards.builders import build_class_list_kb, build_main_menu
+# build_cancel_kb ni import qilishni unutmang
+from bot.keyboards.builders import build_class_list_kb, build_main_menu, build_cancel_kb
 
 router = Router()
 
@@ -17,6 +18,23 @@ async def get_admin_branch(user_id: int):
     async with async_session() as session:
         result = await session.execute(select(Branch).where(Branch.admin_id == user_id))
         return result.scalar()
+
+# =========================================================
+# 0. BEKOR QILISH (CANCEL) - GLOBAL HANDLER
+# =========================================================
+@router.message(F.text.contains("Bekor qilish"))
+async def cancel_branch_action(message: Message, state: FSMContext):
+    current_state = await state.get_state()
+    if current_state is None:
+        # Agar hech qanday holatda bo'lmasa, shunchaki menyuni qaytaramiz
+        await branch_start(message)
+        return
+
+    await state.clear()
+    await message.answer("❌ Jarayon bekor qilindi.", reply_markup=ReplyKeyboardRemove())
+    # Asosiy menyuni qaytaramiz
+    await branch_start(message)
+
 
 # =========================================================
 # 1. BOSHQARUV MENYUSI (PASTDA)
@@ -50,15 +68,15 @@ async def branch_start(message: Message):
 
 
 # =========================================================
-# 2. SINF QO'SHISH (FSM)
+# 2. SINF QO'SHISH (FSM) - BEKOR QILISH TUGMASI BILAN
 # =========================================================
 
 @router.message(F.text == "➕ Sinf qo'shish")
 async def start_add_class(message: Message, state: FSMContext):
-    # Jarayon boshlanganda menyuni vaqtincha yopib turamiz
+    # Jarayon boshlanganda "Bekor qilish" tugmasini chiqaramiz
     await message.answer(
         "📚 <b>Sinf raqamini kiriting:</b>\n(Masalan: 1, 5, 11)", 
-        reply_markup=ReplyKeyboardRemove(),
+        reply_markup=build_cancel_kb(),
         parse_mode="HTML"
     )
     await state.set_state(NewClassState.grade)
@@ -66,29 +84,41 @@ async def start_add_class(message: Message, state: FSMContext):
 @router.message(NewClassState.grade)
 async def set_grade(message: Message, state: FSMContext):
     await state.update_data(grade=message.text)
-    await message.answer("🔤 <b>Sinf harfini (nomini) kiriting:</b>\n(Masalan: A, B, Green)", parse_mode="HTML")
+    await message.answer(
+        "🔤 <b>Sinf harfini (nomini) kiriting:</b>\n(Masalan: A, B, Green)", 
+        reply_markup=build_cancel_kb(),
+        parse_mode="HTML"
+    )
     await state.set_state(NewClassState.name)
 
 @router.message(NewClassState.name)
 async def set_class_name(message: Message, state: FSMContext):
     await state.update_data(name=message.text)
-    await message.answer("👥 <b>Ushbu sinfning sig'imi nechta?</b>\n(Masalan: 30)", parse_mode="HTML")
+    await message.answer(
+        "👥 <b>Ushbu sinfning sig'imi nechta?</b>\n(Masalan: 30)", 
+        reply_markup=build_cancel_kb(),
+        parse_mode="HTML"
+    )
     await state.set_state(NewClassState.capacity)
 
 @router.message(NewClassState.capacity)
 async def set_class_cap(message: Message, state: FSMContext):
     if not message.text.isdigit():
-        await message.answer("❌ Iltimos, faqat raqam kiriting.")
+        await message.answer("❌ Iltimos, faqat raqam kiriting.", reply_markup=build_cancel_kb())
         return
     await state.update_data(capacity=int(message.text))
-    await message.answer("🎓 <b>Hozir sinfda nechta o'quvchi bor?</b>\n(Agar yangi sinf bo'lsa 0 yozing)", parse_mode="HTML")
+    await message.answer(
+        "🎓 <b>Hozir sinfda nechta o'quvchi bor?</b>\n(Agar yangi sinf bo'lsa 0 yozing)", 
+        reply_markup=build_cancel_kb(),
+        parse_mode="HTML"
+    )
     await state.set_state(NewClassState.current_students)
 
 @router.message(NewClassState.current_students)
 async def set_current_std(message: Message, state: FSMContext):
     # 1. Raqam ekanligini tekshirish
     if not message.text.isdigit():
-        await message.answer("❌ Iltimos, faqat raqam kiriting.")
+        await message.answer("❌ Iltimos, faqat raqam kiriting.", reply_markup=build_cancel_kb())
         return
 
     current_val = int(message.text)
@@ -103,19 +133,28 @@ async def set_current_std(message: Message, state: FSMContext):
             f"⛔️ <b>Mantiqiy xatolik!</b>\n\n"
             f"Siz kiritgan o'quvchilar soni (<b>{current_val}</b>) sinf sig'imidan (<b>{capacity_val}</b>) oshib ketdi.\n"
             f"Iltimos, {capacity_val} dan oshmaydigan to'g'ri sonni qayta kiriting:",
+            reply_markup=build_cancel_kb(),
             parse_mode="HTML"
         )
         # State o'zgarmaydi, qayta kiritishni kutadi
         return
 
     await state.update_data(current_students=current_val)
-    await message.answer("👤 <b>Sinf rahbarining (koordinator) Ism Familiyasi:</b>", parse_mode="HTML")
+    await message.answer(
+        "👤 <b>Sinf rahbarining (koordinator) Ism Familiyasi:</b>", 
+        reply_markup=build_cancel_kb(),
+        parse_mode="HTML"
+    )
     await state.set_state(NewClassState.coordinator_name)
 
 @router.message(NewClassState.coordinator_name)
 async def set_coord_name(message: Message, state: FSMContext):
     await state.update_data(coordinator_name=message.text)
-    await message.answer("📞 <b>Koordinator telefon raqami:</b>", parse_mode="HTML")
+    await message.answer(
+        "📞 <b>Koordinator telefon raqami:</b>", 
+        reply_markup=build_cancel_kb(),
+        parse_mode="HTML"
+    )
     await state.set_state(NewClassState.coordinator_phone)
 
 @router.message(NewClassState.coordinator_phone)
@@ -124,7 +163,7 @@ async def finish_add_class(message: Message, state: FSMContext):
     branch = await get_admin_branch(message.from_user.id)
     
     if not branch:
-        await message.answer("Xatolik: Filial topilmadi.")
+        await message.answer("Xatolik: Filial topilmadi.", reply_markup=ReplyKeyboardRemove())
         await state.clear()
         return
 
