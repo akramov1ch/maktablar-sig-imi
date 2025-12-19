@@ -1,0 +1,39 @@
+services:
+  bot:
+    build: .
+    container_name: school_bot
+    restart: always
+    env_file:
+      - .env
+    depends_on:
+      - db
+      - redis
+    networks:
+      - school_net
+
+  db:
+    image: postgres:15-alpine
+    container_name: school_db
+    restart: always
+    environment:
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASS}
+      POSTGRES_DB: ${DB_NAME}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - school_net
+
+  redis:
+    image: redis:7-alpine
+    container_name: school_redis
+    restart: always
+    networks:
+      - school_net
+
+volumes:
+  postgres_data:
+
+networks:
+  school_net:
+    driver: bridge

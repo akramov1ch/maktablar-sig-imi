@@ -1,0 +1,6 @@
+aiogram>=3.0
+sqlalchemy
+asyncpg
+redis
+python-dotenv
+pydantic-settings
