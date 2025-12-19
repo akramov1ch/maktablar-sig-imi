@@ -8,7 +8,6 @@ from bot.database.core import async_session
 from bot.database.models import Branch, SchoolClass
 from bot.states import NewClassState
 from bot.config import config
-# build_cancel_kb ni import qilishni unutmang
 from bot.keyboards.builders import build_class_list_kb, build_main_menu, build_cancel_kb
 
 router = Router()
@@ -26,20 +25,17 @@ async def get_admin_branch(user_id: int):
 async def cancel_branch_action(message: Message, state: FSMContext):
     current_state = await state.get_state()
     if current_state is None:
-        # Agar hech qanday holatda bo'lmasa, shunchaki menyuni qaytaramiz
         await branch_start(message)
         return
 
     await state.clear()
     await message.answer("❌ Jarayon bekor qilindi.", reply_markup=ReplyKeyboardRemove())
-    # Asosiy menyuni qaytaramiz
     await branch_start(message)
 
 
 # =========================================================
 # 1. BOSHQARUV MENYUSI (PASTDA)
 # =========================================================
-
 @router.message(Command("start"))
 async def branch_start(message: Message):
     branch = await get_admin_branch(message.from_user.id)
@@ -54,10 +50,11 @@ async def branch_start(message: Message):
     buttons = [
         "➕ Sinf qo'shish", 
         "👤 O'quvchi qo'shish",
-        "➖ O'quvchi chiqarish"
+        "➖ O'quvchi chiqarish",
+        "🗑 Sinfni o'chirish"
     ]
     
-    # adjust=2: Birinchi qatorda 2 ta, keyingisida 1 ta tugma
+    # adjust=2: Birinchi qatorda 2 ta, keyingisida 2 ta tugma
     kb = build_main_menu(buttons, adjust=2)
 
     text = (
@@ -68,12 +65,10 @@ async def branch_start(message: Message):
 
 
 # =========================================================
-# 2. SINF QO'SHISH (FSM) - BEKOR QILISH TUGMASI BILAN
+# 2. SINF QO'SHISH (FSM)
 # =========================================================
-
 @router.message(F.text == "➕ Sinf qo'shish")
 async def start_add_class(message: Message, state: FSMContext):
-    # Jarayon boshlanganda "Bekor qilish" tugmasini chiqaramiz
     await message.answer(
         "📚 <b>Sinf raqamini kiriting:</b>\n(Masalan: 1, 5, 11)", 
         reply_markup=build_cancel_kb(),
@@ -116,18 +111,15 @@ async def set_class_cap(message: Message, state: FSMContext):
 
 @router.message(NewClassState.current_students)
 async def set_current_std(message: Message, state: FSMContext):
-    # 1. Raqam ekanligini tekshirish
     if not message.text.isdigit():
         await message.answer("❌ Iltimos, faqat raqam kiriting.", reply_markup=build_cancel_kb())
         return
 
     current_val = int(message.text)
-    
-    # 2. Oldingi qadamda kiritilgan SIG'IM (capacity) ni olamiz
     data = await state.get_data()
     capacity_val = data.get('capacity', 0)
 
-    # 3. VALIDATSIYA: O'quvchi soni sig'imdan ko'p bo'lmasligi kerak
+    # VALIDATSIYA: O'quvchi soni sig'imdan ko'p bo'lmasligi kerak
     if current_val > capacity_val:
         await message.answer(
             f"⛔️ <b>Mantiqiy xatolik!</b>\n\n"
@@ -136,7 +128,6 @@ async def set_current_std(message: Message, state: FSMContext):
             reply_markup=build_cancel_kb(),
             parse_mode="HTML"
         )
-        # State o'zgarmaydi, qayta kiritishni kutadi
         return
 
     await state.update_data(current_students=current_val)
@@ -188,15 +179,12 @@ async def finish_add_class(message: Message, state: FSMContext):
         f"Rahbar: {data['coordinator_name']}",
         parse_mode="HTML"
     )
-    
-    # Jarayon tugagach, asosiy menyuni qaytaramiz
     await branch_start(message)
 
 
 # =========================================================
 # 3. O'QUVCHI QO'SHISH
 # =========================================================
-
 @router.message(F.text == "👤 O'quvchi qo'shish")
 async def show_add_student_menu(message: Message):
     branch = await get_admin_branch(message.from_user.id)
@@ -258,14 +246,12 @@ async def add_student_to_class(callback: CallbackQuery, bot: Bot):
             except: pass
 
     await callback.answer("✅ O'quvchi qo'shildi!", show_alert=True)
-    # Ro'yxatni yangilash
     await show_add_student_menu(callback.message)
 
 
 # =========================================================
 # 4. O'QUVCHI CHIQARISH
 # =========================================================
-
 @router.message(F.text == "➖ O'quvchi chiqarish")
 async def show_remove_student_menu(message: Message):
     branch = await get_admin_branch(message.from_user.id)
@@ -282,7 +268,6 @@ async def show_remove_student_menu(message: Message):
         await message.answer("⚠️ Hozircha sinflar yo'q.")
         return
 
-    # Prefix: "del_std"
     kb = build_class_list_kb(classes, callback_prefix="del_std")
     await message.answer("📤 <b>Qaysi sinfdan o'quvchi ketdi?</b>", reply_markup=kb, parse_mode="HTML")
 
@@ -294,17 +279,14 @@ async def remove_student_from_class(callback: CallbackQuery, bot: Bot):
         school_class = await session.get(SchoolClass, class_id)
         branch = await session.get(Branch, school_class.branch_id)
         
-        # Tekshiruv: 0 dan kamayib ketmasligi kerak
         if school_class.current_students <= 0:
             await callback.answer("⚠️ Sinfda o'quvchi yo'q-ku!", show_alert=True)
             return
 
-        # Ayirish
         school_class.current_students -= 1
         await session.commit()
         await session.refresh(school_class)
         
-        # Adminlarga xabar
         total_res = await session.execute(
             select(func.sum(SchoolClass.current_students)).where(SchoolClass.branch_id == branch.id)
         )
@@ -322,5 +304,45 @@ async def remove_student_from_class(callback: CallbackQuery, bot: Bot):
             except: pass
 
     await callback.answer("✅ O'quvchi o'chirildi!", show_alert=True)
-    # Ro'yxatni yangilash
     await show_remove_student_menu(callback.message)
+
+
+# =========================================================
+# 5. SINFNI O'CHIRISH
+# =========================================================
+@router.message(F.text == "🗑 Sinfni o'chirish")
+async def show_delete_class_menu(message: Message):
+    branch = await get_admin_branch(message.from_user.id)
+    
+    async with async_session() as session:
+        result = await session.execute(
+            select(SchoolClass)
+            .where(SchoolClass.branch_id == branch.id)
+            .order_by(SchoolClass.grade, SchoolClass.name)
+        )
+        classes = result.scalars().all()
+
+    if not classes:
+        await message.answer("⚠️ O'chirish uchun sinflar yo'q.")
+        return
+
+    kb = build_class_list_kb(classes, callback_prefix="delete_class")
+    await message.answer("🗑 <b>Qaysi sinfni o'chirmoqchisiz?</b>\n(Diqqat: Sinf va undagi o'quvchilar soni o'chib ketadi!)", reply_markup=kb, parse_mode="HTML")
+
+@router.callback_query(F.data.startswith("delete_class_"))
+async def delete_class_confirm(callback: CallbackQuery):
+    class_id = int(callback.data.split("_")[2])
+    
+    async with async_session() as session:
+        school_class = await session.get(SchoolClass, class_id)
+        if not school_class:
+            await callback.answer("Sinf allaqachon o'chirilgan.", show_alert=True)
+            await callback.message.delete()
+            return
+        
+        class_name = f"{school_class.grade}-{school_class.name}"
+        await session.delete(school_class)
+        await session.commit()
+    
+    await callback.answer(f"✅ {class_name} sinfi o'chirildi!", show_alert=True)
+    await show_delete_class_menu(callback.message)

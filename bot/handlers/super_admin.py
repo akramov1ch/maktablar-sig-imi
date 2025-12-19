@@ -8,21 +8,17 @@ from bot.database.core import async_session
 from bot.database.models import Branch, SchoolClass, SuperAdmin
 from bot.states import NewBranchState, AddSuperAdminState, ChangeBranchAdminState
 from bot.config import config
-from bot.keyboards.builders import build_main_menu, build_branch_list_kb, build_cancel_kb
-# Yangi filtrni import qilamiz
+from bot.keyboards.builders import build_main_menu, build_branch_list_kb, build_cancel_kb, build_admin_list_kb
 from bot.filters import IsSuperAdmin
 
 router = Router()
 
-# --- MUHIM O'ZGARISH SHU YERDA ---
-# Bu routerdagi barcha handlerlar faqat IsSuperAdmin True bo'lsagina ishlaydi.
-# Agar False bo'lsa, Aiogram bu routerni o'tkazib yuboradi va branch_admin ga o'tadi.
+# XAVFSIZLIK: Bu routerga faqat Super Adminlar kira oladi
 router.message.filter(IsSuperAdmin())
 router.callback_query.filter(IsSuperAdmin())
-# ---------------------------------
 
 # =========================================================
-# 0. BEKOR QILISH
+# 0. BEKOR QILISH (CANCEL)
 # =========================================================
 @router.message(F.text.contains("Bekor qilish"))
 async def cancel_action(message: Message, state: FSMContext):
@@ -36,14 +32,13 @@ async def cancel_action(message: Message, state: FSMContext):
 @router.message(Command("start"))
 @router.message(Command("admin"))
 async def admin_dashboard(message: Message):
-    # Bu yerda endi "if not is_super: return" shart emas, 
-    # chunki Filter buni allaqachon tekshirib bo'ldi.
-    
     buttons = [
         "🏢 Filial qo'shish",
         "📊 Statistika",
         "👤 Super Admin qo'shish",
-        "♻️ Filial Adminini o'zgartirish"
+        "♻️ Filial Adminini o'zgartirish",
+        "🗑 Filialni o'chirish",
+        "🗑 Super Adminni o'chirish"
     ]
     kb = build_main_menu(buttons, adjust=2)
     
@@ -53,8 +48,6 @@ async def admin_dashboard(message: Message):
     )
     await message.answer(text, reply_markup=kb, parse_mode="HTML")
 
-# ... (QOLGAN KODLAR O'ZGARISHSIZ QOLADI) ...
-# ... (start_add_branch, stats, add_super_admin va h.k. funksiyalarni shu yerda qoldiring) ...
 
 # =========================================================
 # 2. YANGI FILIAL QO'SHISH
@@ -103,11 +96,13 @@ async def set_branch_admin(message: Message, state: FSMContext):
     data = await state.get_data()
 
     async with async_session() as session:
+        # Xodim band emasmi?
         existing = await session.execute(select(Branch).where(Branch.admin_id == admin_id))
         if existing.scalar():
             await message.answer("⚠️ Bu xodimga allaqachon boshqa filial biriktirilgan!", reply_markup=build_cancel_kb())
             return
         
+        # Filial nomi band emasmi?
         existing_name = await session.execute(select(Branch).where(Branch.name == data['name']))
         if existing_name.scalar():
             await message.answer("⚠️ Bunday nomli filial allaqachon mavjud!", reply_markup=build_cancel_kb())
@@ -133,7 +128,7 @@ async def set_branch_admin(message: Message, state: FSMContext):
 
 
 # =========================================================
-# 3. STATISTIKA
+# 3. STATISTIKA (MUKAMMAL FORMAT)
 # =========================================================
 @router.message(F.text.endswith("Statistika"))
 async def select_branch_stats(message: Message):
@@ -145,7 +140,7 @@ async def select_branch_stats(message: Message):
         await message.answer("📭 Hozircha filiallar yo'q.")
         return
 
-    kb = build_branch_list_kb(branches)
+    kb = build_branch_list_kb(branches, callback_prefix="stat_branch")
     await message.answer("📊 <b>Qaysi filial statistikasini ko'rmoqchisiz?</b>", reply_markup=kb, parse_mode="HTML")
 
 
@@ -234,13 +229,8 @@ async def start_change_branch_admin(message: Message):
         await message.answer("Filiallar yo'q.")
         return
     
-    from aiogram.utils.keyboard import InlineKeyboardBuilder
-    builder = InlineKeyboardBuilder()
-    for branch in branches:
-        builder.button(text=branch.name, callback_data=f"change_admin_{branch.id}")
-    builder.adjust(2)
-    
-    await message.answer("Qaysi filial adminini o'zgartirmoqchisiz?", reply_markup=builder.as_markup())
+    kb = build_branch_list_kb(branches, callback_prefix="change_admin")
+    await message.answer("Qaysi filial adminini o'zgartirmoqchisiz?", reply_markup=kb)
 
 @router.callback_query(F.data.startswith("change_admin_"))
 async def ask_new_branch_admin(callback: CallbackQuery, state: FSMContext):
@@ -284,3 +274,76 @@ async def save_new_branch_admin(message: Message, state: FSMContext):
     )
     await state.clear()
     await admin_dashboard(message)
+
+
+# =========================================================
+# 6. FILIALNI O'CHIRISH
+# =========================================================
+@router.message(F.text.endswith("Filialni o'chirish"))
+async def start_delete_branch(message: Message):
+    async with async_session() as session:
+        result = await session.execute(select(Branch).order_by(Branch.id))
+        branches = result.scalars().all()
+
+    if not branches:
+        await message.answer("📭 O'chirish uchun filiallar yo'q.")
+        return
+
+    kb = build_branch_list_kb(branches, callback_prefix="del_branch")
+    await message.answer("🗑 <b>Qaysi filialni o'chirmoqchisiz?</b>\n(Diqqat: Filial ichidagi barcha sinflar va ma'lumotlar o'chib ketadi!)", reply_markup=kb, parse_mode="HTML")
+
+@router.callback_query(F.data.startswith("del_branch_"))
+async def delete_branch_confirm(callback: CallbackQuery):
+    branch_id = int(callback.data.split("_")[2])
+    
+    async with async_session() as session:
+        branch = await session.get(Branch, branch_id)
+        if not branch:
+            await callback.answer("Filial allaqachon o'chirilgan.", show_alert=True)
+            await callback.message.delete()
+            return
+        
+        branch_name = branch.name
+        await session.delete(branch)
+        await session.commit()
+    
+    await callback.answer(f"✅ {branch_name} o'chirildi!", show_alert=True)
+    await callback.message.edit_text(f"🗑 <b>{branch_name}</b> va unga tegishli barcha ma'lumotlar bazadan o'chirildi.", parse_mode="HTML")
+
+
+# =========================================================
+# 7. SUPER ADMINNI O'CHIRISH
+# =========================================================
+@router.message(F.text.endswith("Super Adminni o'chirish"))
+async def start_delete_super_admin(message: Message):
+    async with async_session() as session:
+        result = await session.execute(select(SuperAdmin))
+        admins = result.scalars().all()
+
+    if not admins:
+        await message.answer("📭 O'chirish mumkin bo'lgan qo'shimcha Super Adminlar yo'q.")
+        return
+
+    kb = build_admin_list_kb(admins)
+    await message.answer("🗑 <b>Qaysi Super Adminni o'chirmoqchisiz?</b>", reply_markup=kb, parse_mode="HTML")
+
+@router.callback_query(F.data.startswith("del_admin_"))
+async def delete_super_admin_confirm(callback: CallbackQuery):
+    target_id = int(callback.data.split("_")[2])
+    
+    if target_id == callback.from_user.id:
+        await callback.answer("⛔️ Siz o'zingizni o'chira olmaysiz!", show_alert=True)
+        return
+
+    async with async_session() as session:
+        admin = await session.get(SuperAdmin, target_id)
+        if not admin:
+            await callback.answer("Bu admin allaqachon o'chirilgan.", show_alert=True)
+            await callback.message.delete()
+            return
+        
+        await session.delete(admin)
+        await session.commit()
+    
+    await callback.answer(f"✅ Admin {target_id} o'chirildi!", show_alert=True)
+    await callback.message.edit_text(f"🗑 Super Admin (ID: {target_id}) huquqlari olib tashlandi.")

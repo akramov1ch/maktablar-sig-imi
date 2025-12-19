@@ -22,14 +22,25 @@ def build_class_list_kb(classes: list, callback_prefix: str, back_callback: str 
     return builder.as_markup()
 
 
-def build_branch_list_kb(branches: list) -> InlineKeyboardMarkup:
+def build_branch_list_kb(branches: list, callback_prefix: str = "stat_branch") -> InlineKeyboardMarkup:
     """
-    Super Admin statistikasi uchun filiallar ro'yxati.
-    Format: "Chilonzor filiali"
+    Super Admin uchun filiallar ro'yxati.
+    callback_prefix o'zgaruvchan (statistika, o'chirish yoki admin o'zgartirish uchun).
     """
     builder = InlineKeyboardBuilder()
     for branch in branches:
-        builder.button(text=branch.name, callback_data=f"stat_branch_{branch.id}")
+        builder.button(text=branch.name, callback_data=f"{callback_prefix}_{branch.id}")
+    builder.adjust(2)
+    return builder.as_markup()
+
+
+def build_admin_list_kb(admins: list) -> InlineKeyboardMarkup:
+    """
+    Super Adminlarni o'chirish uchun ro'yxat.
+    """
+    builder = InlineKeyboardBuilder()
+    for admin in admins:
+        builder.button(text=f"🆔 {admin.user_id}", callback_data=f"del_admin_{admin.user_id}")
     builder.adjust(2)
     return builder.as_markup()
 
